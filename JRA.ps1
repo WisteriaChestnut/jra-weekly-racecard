@@ -35,7 +35,8 @@ function Fetch-Csv($settings) {
     $requests = 0
     $unconfirmed = 0
     $rootInputs = @(Clean-Names $settings.LineageRoots)
-    $candidateGroups = @(Get-LineageCandidates $rootInputs | Group-Object -Property Name -CaseSensitive)
+    $lineageFailures = [Collections.Generic.List[string]]::new()
+    $candidateGroups = @(Get-LineageCandidates $rootInputs $lineageFailures | Group-Object -Property Name -CaseSensitive)
     $lineageByName = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($group in $candidateGroups) { $lineageByName.Add($group.Name,$group.Group) }
     
@@ -126,7 +127,8 @@ function Fetch-Csv($settings) {
     $period = if (!$dates.Count) { (Get-Date -Format 'yyyy-MM-dd') + '_无命中' }
         elseif ($dates.Count -eq 1) { $dates[0] }
         else { $dates[0] + '_' + $dates[-1] }
-    $target = Join-Path $folder "JRA_出马表_$period.csv"
+    $suffix = if ($lineageFailures.Count) { '_部分结果' } else { '' }
+    $target = Join-Path $folder "JRA_出马表_$period$suffix.csv"
     $temp = Join-Path $folder ('.' + [guid]::NewGuid() + '.tmp')
     try {
         if ($records.Count) {
@@ -158,7 +160,13 @@ function Fetch-Csv($settings) {
     }
     $lineageCount = @($records.Values | Where-Object { $_.Lineages.Count }).Count
     $notice = if ($unconfirmed) { "另有 $unconfirmed 条同名记录未通过母名核对。" } else { '' }
-    return "完成：$requests 项出马查询，去重后 $($records.Count) 条。牝系候选 $($lineageByName.Count) 匹，出马 $lineageCount 条。$notice" + [Environment]::NewLine + $target
+    $outcome = if ($lineageFailures.Count) { "部分完成（$($lineageFailures.Count) 个牝系分支未能读取）" } else { '完成' }
+    $lines = @(
+        "${outcome}：$requests 项出马查询，去重后 $($records.Count) 条。牝系候选 $($lineageByName.Count) 匹，出马 $lineageCount 条。$notice"
+        $target
+    )
+    if ($lineageFailures.Count) { $lines += $lineageFailures.ToArray() }
+    return $lines -join [Environment]::NewLine
 }
 
 if ($Fetch) {

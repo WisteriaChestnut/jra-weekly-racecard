@@ -35,6 +35,17 @@ function Find-LineageRoot($inputName) {
     }
     $word = [Uri]::EscapeDataString($inputName)
     $page = Get-NetkeibaPage "https://db.netkeiba.com/horse/list.html?word=$word"
+    # An exact search can redirect to the horse profile instead of returning a results table.
+    $profile = [regex]::Match($page,'(?is)<link\s+rel="canonical"\s+href="https://db\.netkeiba\.com/horse/([0-9a-z]{10})/"')
+    if ($profile.Success) {
+        $heading = [regex]::Match($page,'(?is)<div\s+class="horse_title">\s*<h1[^>]*>(.*?)</h1>(?:(?!</div>).)*?<p\s+class="txt_01">\s*(.*?)</p>')
+        $profileName = Read-HtmlText $heading.Groups[1].Value
+        $profileDetails = Read-HtmlText $heading.Groups[2].Value
+        if ($heading.Success -and $profileName -ceq $inputName -and $profileDetails -match '(?:^|\s)牝(?:\d|\s|$)') {
+            return [pscustomobject]@{ Name = $profileName; Id = $profile.Groups[1].Value }
+        }
+        throw "netkeiba 返回的档案未能确认为「$inputName」的牝马。请改填正确的牝马档案链接。"
+    }
     $matchesById = @{}
     foreach ($row in [regex]::Matches($page,'(?is)<tr\b[^>]*>(.*?)</tr>')) {
         $cells = [regex]::Matches($row.Groups[1].Value,'(?is)<td\b[^>]*>(.*?)</td>')
@@ -45,7 +56,8 @@ function Find-LineageRoot($inputName) {
             $matchesById[$link.Groups[1].Value] = $inputName
         }
     }
-    if ($matchesById.Count -ne 1) { throw "请检查始祖「$inputName」的日文名，或改填该牝马的 netkeiba 档案链接。" }
+    if ($matchesById.Count -gt 1) { throw "netkeiba 找到多匹名为「$inputName」的牝马。请填写所需马匹的档案链接。" }
+    if (!$matchesById.Count) { throw "netkeiba 搜索结果中未找到名为「$inputName」的牝马。请检查日文名或填写该牝马的档案链接。" }
     return [pscustomobject]@{ Name = $inputName; Id = @($matchesById.Keys)[0] }
 }
 
@@ -88,7 +100,7 @@ function Get-Progeny($mare) {
     return $children
 }
 
-function Get-LineageCandidates($inputs) {
+function Get-LineageCandidates($inputs, [Collections.Generic.List[string]]$failures) {
     $latestRunnerYear = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([datetime]::UtcNow,'Tokyo Standard Time').Year - 2
     foreach ($inputName in (Clean-Names $inputs)) {
         $root = Find-LineageRoot $inputName
@@ -98,7 +110,12 @@ function Get-LineageCandidates($inputs) {
         $queue.Enqueue(@{ Horse = $root; Chain = @($root.Name); Depth = 0 })
         while ($queue.Count) {
             $parent = $queue.Dequeue()
-            foreach ($child in (Get-Progeny $parent.Horse)) {
+            try { $children = @(Get-Progeny $parent.Horse) }
+            catch {
+                $failures.Add("始祖 $($root.Name) / 分支 $($parent.Horse.Name)：$($_.Exception.Message)")
+                continue
+            }
+            foreach ($child in $children) {
                 if (!$seen.Add($child.Id)) { continue }
                 $chain = @($child.Name) + $parent.Chain
                 $depth = $parent.Depth + 1
