@@ -1,0 +1,6 @@
+/settings.json
+/last-run.txt
+/netkeiba-cache/
+/CSV/
+*.csv
+*.tmp
