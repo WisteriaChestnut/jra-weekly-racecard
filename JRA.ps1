@@ -1,6 +1,7 @@
 ﻿param([switch]$Fetch)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Lineage.ps1')
 $configPath = Join-Path $PSScriptRoot 'settings.json'
 $logPath = Join-Path $PSScriptRoot 'last-run.txt'
 $taskName = 'JRA出马表-' + [Environment]::UserName
@@ -8,6 +9,7 @@ $dayNames = @('星期日','星期一','星期二','星期三','星期四','星�
 $raceFields = @('レース日','競馬場','レース番号','レース名','距離','枠番','馬番','馬名','馬齢','騎手','厩舎','父名','母名','母父名')
 $columns = @('比赛日期','赛马场','场次','比赛名称','距离米','枠号','马号','马名','性别年龄','骑师','练马师','父','母','母父')
 $hitColumns = @('命中父','命中母父','命中马主','命中生产者')
+$lineageColumns = @('命中牝系始祖','相隔代数','母链','血统来源链接')
 
 function Read-Settings {
     if (Test-Path -LiteralPath $configPath) {
@@ -16,6 +18,7 @@ function Read-Settings {
     return [pscustomobject]@{
         Horses = "ベンバトル|ゴールドシップ|ダノンバラード|ロージズインメイ|ジョーカプチーノ|ウインブライト|ダノンザキッド|ローレルリバー|ウインカーネリアン|アイルハヴアナザー|コンデュイット|ダノンシャンティ".Split('|')
         Organizations = @('サラブレッドクラブ・ラフィアン','ブルースターズファーム','ビッグレッドファーム')
+        LineageRoots = @()
         Folder = Join-Path $PSScriptRoot 'CSV'
         Day = 5
         Time = '19:00'
@@ -27,17 +30,28 @@ function Clean-Names($names) {
 }
 
 function Fetch-Csv($settings) {
-    $roles = @('father_name','bms_name','owner_name','farm_name')
+    $roles = @('father_name','bms_name','owner_name','farm_name','horse_name')
     $records = @{}
     $requests = 0
-    $matched = 0
+    $unconfirmed = 0
+    $rootInputs = @(Clean-Names $settings.LineageRoots)
+    $candidateGroups = @(Get-LineageCandidates $rootInputs | Group-Object -Property Name -CaseSensitive)
+    $lineageByName = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($group in $candidateGroups) { $lineageByName.Add($group.Name,$group.Group) }
     
     for ($roleIndex = 0; $roleIndex -lt $roles.Count; $roleIndex++) {
-        $names = if ($roleIndex -lt 2) { $settings.Horses } else { $settings.Organizations }
+        $names = switch ($roles[$roleIndex]) {
+            'father_name' { $settings.Horses }
+            'bms_name' { $settings.Horses }
+            'owner_name' { $settings.Organizations }
+            'farm_name' { $settings.Organizations }
+            'horse_name' { $lineageByName.Keys }
+        }
         foreach ($name in (Clean-Names $names)) {
             $queryName = if ($name -eq 'サラブレッドクラブ・ラフィアン' -and $roleIndex -ge 2) { 'ラフィアン' } else { $name }
             $word = [Uri]::EscapeDataString($queryName)
-            $url = "https://southzone.sakura.ne.jp/jra/search.php?where=$($roles[$roleIndex])&where_text=$word&search_type=in&output_type=deba&output_format=csv"
+            $comparison = if ($roleIndex -eq 4) { 'eq' } else { 'in' }
+            $url = "https://southzone.sakura.ne.jp/jra/search.php?where=$($roles[$roleIndex])&where_text=$word&search_type=$comparison&output_type=deba&output_format=csv"
             $requests++
             for ($attempt = 0; ; $attempt++) {
                 try {
@@ -65,7 +79,13 @@ function Fetch-Csv($settings) {
             $csv = $csv.TrimStart([char]0xFEFF)
             if (($csv -split '\r?\n', 2)[0] -cne ($raceFields -join ',')) { throw "网站的 CSV 字段有变化：$name" }
             foreach ($row in ($csv | ConvertFrom-Csv)) {
-                $matched++
+                $lineageHits = @()
+                if ($roleIndex -eq 4) {
+                    $lineageHits = @($lineageByName[$name] | Where-Object {
+                        $_.Name -ceq $row.'馬名' -and $_.Mother -ceq $row.'母名'
+                    })
+                    if (!$lineageHits.Count) { $unconfirmed++; continue }
+                }
                 if ($row.'レース日' -notmatch '^\d{4}-\d{2}-\d{2}$' -or
                     $row.'レース番号' -notmatch '^\d+$' -or !$row.'競馬場' -or !$row.'馬名') {
                     throw "网站返回了不完整的出马记录：$name"
@@ -80,16 +100,18 @@ function Fetch-Csv($settings) {
                             2 = [Collections.Generic.HashSet[string]]::new()
                             3 = [Collections.Generic.HashSet[string]]::new()
                         }
+                        Lineages = @()
                         Urls = [Collections.Generic.HashSet[string]]::new()
                     }
                 }
                 $entry = $records[$key]
-                [void]$entry.Hits[$roleIndex].Add($name)
+                if ($roleIndex -eq 4) { $entry.Lineages += $lineageHits }
+                else { [void]$entry.Hits[$roleIndex].Add($name) }
                 [void]$entry.Urls.Add($url)
             }
         }
     }
-    if (!$requests) { throw '请至少填写一个查询名称。' }
+    if (!$requests -and !$rootInputs.Count) { throw '请至少填写一个查询名称。' }
 
     $ordered = [Collections.Generic.SortedDictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($entry in $records.Values) {
@@ -118,18 +140,25 @@ function Fetch-Csv($settings) {
                 for ($i = 0; $i -lt $hitColumns.Count; $i++) {
                     $fields[$hitColumns[$i]] = ($entry.Hits[$i] | Sort-Object) -join ' | '
                 }
+                $lineage = @($entry.Lineages | Sort-Object Root, Depth, Chain -Unique)
+                $fields[$lineageColumns[0]] = ($lineage | ForEach-Object { $_.Root }) -join ' | '
+                $fields[$lineageColumns[1]] = ($lineage | ForEach-Object { $_.Depth }) -join ' | '
+                $fields[$lineageColumns[2]] = ($lineage | ForEach-Object { $_.Chain }) -join ' | '
+                $fields[$lineageColumns[3]] = ($lineage | ForEach-Object { $_.Source } | Sort-Object -Unique) -join ' | '
                 $fields['来源查询链接'] = ($entry.Urls | Sort-Object) -join ' | '
                 [pscustomobject]$fields
             } | Export-Csv -LiteralPath $temp -NoTypeInformation -Encoding UTF8
         } else {
-            ($columns + $hitColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
+            ($columns + $hitColumns + $lineageColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
         }
         if ([IO.File]::Exists($target)) { [IO.File]::Replace($temp, $target, [NullString]::Value) }
         else { [IO.File]::Move($temp, $target) }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
-    return "完成：$requests 项查询，$matched 条命中，去重后 $($records.Count) 条。" + [Environment]::NewLine + $target
+    $lineageCount = @($records.Values | Where-Object { $_.Lineages.Count }).Count
+    $notice = if ($unconfirmed) { "另有 $unconfirmed 条同名记录未通过母名核对。" } else { '' }
+    return "完成：$requests 项出马查询，去重后 $($records.Count) 条。牝系候选 $($lineageByName.Count) 匹，出马 $lineageCount 条。$notice" + [Environment]::NewLine + $target
 }
 
 if ($Fetch) {
@@ -181,10 +210,13 @@ function TextBox($x,$y,$width,$height) {
 
 Label '马名（分别查询父、母父，每行一个日文名）' 20 16 365
 Label '机构（分别查询马主、生产者，每行一个日文名）' 390 16 360
-$horseBox = TextBox 20 44 350 255
-$orgBox = TextBox 390 44 350 255
+$horseBox = TextBox 20 44 350 179
+$orgBox = TextBox 390 44 350 179
 $horseBox.Lines = [string[]]$settings.Horses
 $orgBox.Lines = [string[]]$settings.Organizations
+Label '牝系始祖（选填，每行一个日文名或 netkeiba 档案链接）' 20 232 720
+$lineageBox = TextBox 20 257 720 46
+$lineageBox.Lines = [string[]]@($settings.LineageRoots | Where-Object { $_ })
 Label 'CSV 保存位置' 20 314 150
 $folderBox = TextBox 20 341 560 26
 $folderBox.Text = $settings.Folder
@@ -220,12 +252,14 @@ function Get-Status {
 function Save-Settings {
     $horses = @(Clean-Names $horseBox.Lines)
     $orgs = @(Clean-Names $orgBox.Lines)
-    if (!$horses.Count -and !$orgs.Count) { throw '请至少填写一个查询名称。' }
+    $lineages = @(Clean-Names $lineageBox.Lines)
+    if (!$horses.Count -and !$orgs.Count -and !$lineages.Count) { throw '请至少填写一个查询名称。' }
     if ($timeBox.Text -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw '请按 HH:mm 格式输入时间，例如 19:00。' }
     if (![IO.Path]::IsPathRooted($folderBox.Text.Trim())) { throw '请填写 CSV 文件夹的完整路径。' }
     $newSettings = [ordered]@{
         Horses = $horses
         Organizations = $orgs
+        LineageRoots = $lineages
         Folder = [IO.Path]::GetFullPath($folderBox.Text.Trim())
         Day = $day.SelectedIndex
         Time = $timeBox.Text
