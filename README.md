@@ -1,29 +1,30 @@
 # JRA 每周出马表
 
-Windows 图形工具，按父、母父、马主、生产者和牝系查询 JRA 本期正式出马表，合并后导出 CSV。支持立即查询和每周定时运行。
+从 [GitHub Releases](https://github.com/WisteriaChestnut/jra-weekly-racecard/releases/latest) 下载 Windows ZIP，解压后双击 `启动.cmd`。升级时保留原有的 `settings.json`。旧版成对查询的名单会填入对应的独立栏位。若从本地测试版迁移，请停用旧测试任务，并在新版开启定时。
 
-## 使用方法
+任一已填写的条件命中就收录。同一栏内多行、不同栏之间以及高级牝系条件均取「或」，空栏不参与，至少需要填写一项。没有设置文件时，工具会预填原有的 12 个马名和 3 个机构名。点击「恢复默认名单」可在保留输出路径和定时时间的情况下恢复这份名单。
 
-1. 下载 [v0.2.1 ZIP](https://github.com/WisteriaChestnut/jra-weekly-racecard/archive/refs/tags/v0.2.1.zip)，解压到固定目录，再双击 `启动.cmd`。工具使用 Windows PowerShell。牝系查询还使用 Windows 的 `curl.exe`。
-2. 按需要编辑马名和机构名单。查询牝系时，在「牝系始祖」栏每行填写一个日文牝马名或 netkeiba 档案链接。想单独查牝系时，可以清空马名和机构名单。
-3. 选择保存位置，然后点击「立即获取」。要自动运行，选择星期和本地时间，再点击「启用 / 更新定时」。默认时间为每周五 19:00。定时运行需要电脑开机联网且当前 Windows 账号保持登录。
+- 父名、骑师、马名、母父名和练马师按关键词筛选本期批量 CSV。
+- 马主、生产者和毛色使用网站的专项查询。批量 CSV 没有这三项字段。
+- 毛色在下拉菜单中多选，预设项按完整毛色名称查询。旧设置中的自定义毛色词也会保留。将鼠标停在 CSV 路径框上可查看完整路径。
+- 牝系始祖支持日文名和 netkeiba 档案链接。展开高级栏可预览档案链接对应的马名。查询先匹配马名、母名，再在命中的赛事页用 netkeiba ID 确认。
+- 批量 CSV 在本机保存 10 分钟。勾选「本次重新下载出马表」可跳过缓存。缓存文件为 `racecard-cache.csv`，与最终导出的 CSV 分开。
+- 所有命中汇入同一份 CSV，以日期、赛马场、场次、马名去重，按日期、赛马场、场次、马号排序。详情页无法核实的牝系候选会写入日志，已确认记录另存为「部分结果」。
+- 查询时主按钮切换为「取消」。取消会等待当前请求返回，并在写入最终 CSV 前检查。定时启用后，修改星期或时间须点击「保存设置」来更新计划。
 
-可用 `ビハインドザマスク` 试用牝系查询。工具从 netkeiba 沿女儿分支建立后代名单，再以日文马名逐匹查询出马表，并以母名核对同名马。牝系覆盖范围取决于 netkeiba 公开的产驹资料。
+模块分工
 
-某个产驹分支重试后仍无法读取时，工具继续查询其他分支，另存带「部分结果」后缀的 CSV，并在窗口底部和 `last-run.txt` 列出未读取的分支。再次获取时会重试这些分支。
+| 文件 | 职责 |
+| --- | --- |
+| `JRA.ps1` | 加载模块，启动图形界面或定时查询 |
+| `Desktop.ps1` | 图形界面和 Windows 定时任务 |
+| `Settings.ps1` | 配置、默认名单和字段定义 |
+| `Bulk.ps1` | 出马表采集、解析、缓存和赛事详情 |
+| `Lineage.ps1` | netkeiba 始祖解析、牝系遍历和产驹缓存 |
+| `Search.ps1` | 筛选、详情核对和合并 |
+| `Export.ps1` | 排序、写入 CSV 和保护旧文件 |
+| `RunState.ps1` | 查询进度和取消信号 |
 
-## CSV 输出
+查询使用 Windows PowerShell。牝系查询还使用 Windows 的 `curl.exe`。若下载标记阻止运行，可在确认来源后通过 ZIP 的文件属性解除锁定，再重新解压。
 
-同一日期、赛马场、场次和马名合并为一行，保留全部命中条件。记录按日期、赛马场、场次和马号排序，未公布马号的排在同场末尾。牝系命中包含始祖、相隔代数、从出走马到始祖的母链及血统来源。CSV 使用带 BOM 的 UTF-8 编码。
-
-出马表来自 [southzone](https://southzone.sakura.ne.jp/jra/)，血统资料来自 [netkeiba](https://db.netkeiba.com/)。
-
-## 版本
-
-- [v0.2.1](https://github.com/WisteriaChestnut/jra-weekly-racecard/tree/v0.2.1) 支持按马名查询时直接跳转到档案页，并在个别牝系分支读取失败时保留已确认的结果。
-- [v0.2.0](https://github.com/WisteriaChestnut/jra-weekly-racecard/tree/v0.2.0) 在原有工具上加入牝系查询。
-- [v0.1.0](https://github.com/WisteriaChestnut/jra-weekly-racecard/tree/v0.1.0) 支持按父、母父、马主和生产者查询，以及每周定时导出。
-
-## 许可证
-
-项目采用 [MITNC-1.0](LICENSE)（`LicenseRef-MITNC-1.0`）。第三方网站的数据仍适用其各自的使用条款。
+源码采用 [MITNC-1.0](LICENSE)。

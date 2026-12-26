@@ -4,3 +4,4 @@
 /CSV/
 *.csv
 *.tmp
+/racecard-cache.csv
