@@ -1,9 +1,10 @@
 ﻿Add-Type -AssemblyName Microsoft.VisualBasic
 $jraBase = 'https://southzone.sakura.ne.jp/jra/'
-$bulkUrl = $jraBase + 'search.php?where=color&where_text=%E6%AF%9B&search_type=in&output_type=deba&output_format=csv'
-$raceCache = Join-Path $PSScriptRoot 'racecard-cache.csv'
+function Get-RaceBulkUrl([string]$mode, [string]$format='csv') {
+    return $jraBase + "search.php?where=color&where_text=%E6%AF%9B&search_type=in&output_type=$mode&output_format=$format"
+}
 
-function Get-JraText([string]$url, [switch]$Csv) {
+function Get-JraText([string]$url, [string]$CsvName) {
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
         Test-RunCancellation
         try {
@@ -13,7 +14,7 @@ function Get-JraText([string]$url, [switch]$Csv) {
             $request.ReadWriteTimeout = 15000
             $response = $request.GetResponse()
             try {
-                if ($Csv -and $response.ContentType -notmatch 'jra_syutuba\.csv') { throw '网站未返回出马表 CSV。' }
+                if ($CsvName -and $response.ContentType -notmatch [regex]::Escape($CsvName)) { throw "网站未返回预期的 CSV（$CsvName）。" }
                 $stream = $response.GetResponseStream()
                 $buffer = New-Object IO.MemoryStream
                 try {
@@ -29,25 +30,26 @@ function Get-JraText([string]$url, [switch]$Csv) {
             catch { $text = [Text.Encoding]::GetEncoding(932).GetString($bytes) }
             return $text.TrimStart([char]0xFEFF)
         } catch {
-            if ($attempt -eq 2) { throw "读取出马表失败：$url。$($_.Exception.Message)" }
+            if ($attempt -eq 2) { throw "读取赛事数据失败：$url。$($_.Exception.Message)" }
             Start-Sleep -Seconds ($attempt + 1)
         }
     }
 }
 
-function ConvertFrom-RaceCsv([string]$text) {
+function ConvertFrom-RaceCsv([string]$text, [string[]]$raceFields) {
     $reader = [IO.StringReader]::new($text)
     $parser = [Microsoft.VisualBasic.FileIO.TextFieldParser]::new($reader)
     $parser.SetDelimiters(',')
     $parser.TrimWhiteSpace = $false
+    $nameIndex=[Array]::IndexOf($raceFields,'馬名')
     try {
         $header = $parser.ReadFields()
-        if (($header -join ',') -cne ($raceFields -join ',')) { throw '出马表 CSV 表头有变化。' }
+        if (($header -join ',') -cne ($raceFields -join ',')) { throw '赛事 CSV 表头有变化。' }
         while (!$parser.EndOfData) {
             $values = $parser.ReadFields()
             if ($values.Count -ne $raceFields.Count -or $values[0] -notmatch '^\d{4}-\d{2}-\d{2}$' -or
-                $values[2] -notmatch '^(?:[1-9]|1[0-2])$' -or !$values[1] -or !$values[7]) {
-                throw '出马表 CSV 含不完整记录，未替换已有文件。'
+                $values[2] -notmatch '^(?:[1-9]|1[0-2])$' -or !$values[1] -or !$values[$nameIndex]) {
+                throw '赛事 CSV 含不完整记录，未替换已有文件。'
             }
             $row = [ordered]@{}
             for ($i = 0; $i -lt $raceFields.Count; $i++) { $row[$raceFields[$i]] = $values[$i] }
@@ -59,21 +61,23 @@ function ConvertFrom-RaceCsv([string]$text) {
     }
 }
 
-function Get-RaceSnapshot([switch]$Refresh) {
+function Get-RaceSnapshot([string]$mode, [switch]$Refresh) {
+    $report=$reportModes[$mode]
+    $raceCache=Join-Path $PSScriptRoot $report.Cache
     if (!$Refresh -and (Test-Path -LiteralPath $raceCache)) {
         try {
             $file = Get-Item -LiteralPath $raceCache
             if ($file.LastWriteTimeUtc -gt [datetime]::UtcNow.AddMinutes(-10)) {
-                $rows = @(ConvertFrom-RaceCsv (Get-Content -LiteralPath $raceCache -Encoding UTF8 -Raw))
-                if ($rows.Count) { return @{ Rows = $rows; Cached = $true } }
+                $rows = @(ConvertFrom-RaceCsv (Get-Content -LiteralPath $raceCache -Encoding UTF8 -Raw) $report.Fields)
+                if ($rows.Count -or $mode -ne 'deba') { return @{ Rows = $rows; Cached = $true } }
             }
         } catch {
             # A damaged cache can be replaced by a validated download.
         }
     }
-    $text = Get-JraText $bulkUrl -Csv
-    $rows = @(ConvertFrom-RaceCsv $text)
-    if (!$rows.Count) { throw '批量出马表为空，无法确认本期牝系结果。' }
+    $text = Get-JraText (Get-RaceBulkUrl $mode) -CsvName $report.CsvName
+    $rows = @(ConvertFrom-RaceCsv $text $report.Fields)
+    if (!$rows.Count -and $mode -eq 'deba') { throw '批量出马表为空，无法确认本期结果。' }
     $temp = Join-Path $PSScriptRoot ([guid]::NewGuid().ToString() + '.tmp')
     try {
         [IO.File]::WriteAllText($temp,$text,[Text.UTF8Encoding]::new($true))
@@ -120,4 +124,27 @@ function Get-RaceHorseIds([string]$url) {
     }
     if (!$ids.Count) { throw "赛事详情页没有可核对的 netkeiba 马匹链接：$url" }
     return ,$ids
+}
+
+function Get-ListedHorseKey($row) {
+    "$($row.'レース日'.Substring(2,2))|$([int]$row.'レース日'.Substring(8,2))|$($row.'競馬場')|$([int]$row.'レース番号')|$($row.'馬名')"
+}
+
+function Get-ListedHorseIndex([string]$mode, [string]$url) {
+    $page=Get-JraText $url
+    $index=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $file=[regex]::Escape($reportModes[$mode].RaceLink)
+    foreach ($row in [regex]::Matches($page,'(?is)<tr\b[^>]*class="(?:even_row|odd_row)"[^>]*>(.*?)</tr>')) {
+        $date=[regex]::Match($row.Groups[1].Value,'^\s*<td[^>]*>\s*(\d{1,2})日')
+        $race=[regex]::Match($row.Groups[1].Value,"(?is)href=""$file\?c=(\d{2})\d{8}""[^>]*>([^<]+?)(\d{1,2})R</a>")
+        $horse=[regex]::Match($row.Groups[1].Value,'(?is)href="https://db\.netkeiba\.com/horse/([0-9a-z]{10})/"[^>]*>(.*?)</a>')
+        if (!$date.Success -or !$race.Success -or !$horse.Success) { continue }
+        $venue=ConvertFrom-HtmlFragment $race.Groups[2].Value
+        $name=ConvertFrom-HtmlFragment $horse.Groups[2].Value
+        $key="$($race.Groups[1].Value)|$([int]$date.Groups[1].Value)|$venue|$([int]$race.Groups[3].Value)|$name"
+        if (!$index.ContainsKey($key)) { $index[$key]=[Collections.Generic.HashSet[string]]::new() }
+        [void]$index[$key].Add($horse.Groups[1].Value)
+    }
+    if (!$index.Count) { throw "赛事列表没有可核对的 netkeiba 马匹链接：$url" }
+    return ,$index
 }

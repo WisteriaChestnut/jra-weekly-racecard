@@ -5,3 +5,4 @@
 *.csv
 *.tmp
 /racecard-cache.csv
+/logs/

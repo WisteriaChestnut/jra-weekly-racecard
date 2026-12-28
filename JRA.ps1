@@ -1,8 +1,11 @@
-﻿param([switch]$Fetch, [switch]$RefreshRaceCache, [string]$ProgressPath, [string]$CancelPath, [string]$ValidateInput)
+﻿param(
+    [switch]$Fetch, [switch]$RefreshRaceCache, [string]$ProgressPath, [string]$CancelPath,
+    [string]$ValidateInput, [string]$SettingsInput, [string]$RunReportPath, [string]$PreviewResultPath
+)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $launcherPath = $PSCommandPath
-foreach ($module in @('Settings.ps1','RunState.ps1','Lineage.ps1','Bulk.ps1','Export.ps1','Search.ps1')) {
+foreach ($module in @('Settings.ps1','ReportModes.ps1','RunState.ps1','Lineage.ps1','Bulk.ps1','Export.ps1','Search.ps1')) {
     . (Join-Path $PSScriptRoot $module)
 }
 
@@ -18,19 +21,28 @@ if ($ValidateInput) {
 }
 
 if ($Fetch) {
+    $exitCode = 0
     try {
-        $result = Fetch-Csv (Read-Settings) -RefreshRaceCache:$RefreshRaceCache
-        "$(Get-Date -Format 'yyyy-MM-dd HH:mm') $result" | Set-Content -LiteralPath $logPath -Encoding UTF8
+        $prefs = if ($SettingsInput) { Get-Content -LiteralPath $SettingsInput -Raw -Encoding UTF8 | ConvertFrom-Json } else { Read-Settings }
+        $output = Fetch-Csv $prefs -RefreshRaceCache:$RefreshRaceCache
+        $result = $output.Message
     } catch {
         if ($_.Exception -is [OperationCanceledException]) {
-            "$(Get-Date -Format 'yyyy-MM-dd HH:mm') 已取消，本次未写入出马表。" | Set-Content -LiteralPath $logPath -Encoding UTF8
-            exit 2
+            $exitCode = 2
+            $result = '已取消，本次未写入 CSV。'
+        } else {
+            $exitCode = 1
+            $result = "获取失败：$($_.Exception.Message)"
+            [Console]::Error.WriteLine($_.ScriptStackTrace)
         }
-        "$(Get-Date -Format 'yyyy-MM-dd HH:mm') 获取失败：$($_.Exception.Message)" | Set-Content -LiteralPath $logPath -Encoding UTF8
-        [Console]::Error.WriteLine($_.ScriptStackTrace)
-        exit 1
     }
-    exit 0
+    Write-RunReport $result $RunReportPath
+    if (!$exitCode -and $PreviewResultPath) {
+        $output | ConvertTo-Json -Compress | Set-Content -LiteralPath $PreviewResultPath -Encoding UTF8
+    }
+    exit $exitCode
 }
 
+. (Join-Path $PSScriptRoot 'PreviewImage.ps1')
+. (Join-Path $PSScriptRoot 'Preview.ps1')
 . (Join-Path $PSScriptRoot 'Desktop.ps1')
