@@ -22,10 +22,11 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
     $sourceRequests = 0
     $detailRequests = 0
     $bulkStatus = ''
+    $snapshotRows = @()
     $failures = [Collections.Generic.List[string]]::new()
     $rootInputs = @(Clean-Names $settings.LineageRoots)
-    $activeRoles = @($searchLabels.Keys | Where-Object { $searches[$_].Count })
-    if (!$activeRoles.Count -and !$rootInputs.Count) { throw '请至少填写一项查询条件。' }
+    $activeRoles = @(Get-EffectiveSearchRoles $searches $mode)
+    if (!$activeRoles.Count -and !$rootInputs.Count) { throw '请至少填写一项当前表型支持的条件。特别登录表不支持骑师查询。' }
     if ($rootInputs.Count) { Set-RunStage '正在建立牝系后代名单…' }
     $candidateGroups = @(Get-LineageCandidates $rootInputs $failures | Group-Object -Property Name -CaseSensitive)
     $lineageByName = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
@@ -34,13 +35,17 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
     if ($bulkRoles.Count -or $lineageByName.Count) {
         Set-RunStage "正在读取$($report.Label)…"
         $snapshot = Get-RaceSnapshot $mode -Refresh:$RefreshRaceCache
+        $snapshotRows = $snapshot.Rows
         Set-RunStage "正在筛选 $($snapshot.Rows.Count) 条赛事记录…"
         $source = if ($snapshot.Cached) { '使用缓存' } else { '现取' }
         $bulkStatus = "全量$($report.Label)$source（$($snapshot.Rows.Count) 条）"
         $lineageMatches = @(foreach ($row in $snapshot.Rows) {
             foreach ($role in $bulkRoles) {
                 foreach ($name in $searches[$role]) {
-                    if (([string]$row.($bulkFields[$role])).IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $value=[string]$row.($bulkFields[$role])
+                    $matched=if ($role -in @('father_name','bms_name')) { [string]::Equals($value,$name,[StringComparison]::Ordinal) }
+                        else { $value.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 }
+                    if ($matched) {
                         Add-RaceRecord $records $row $role $name $bulkUrl
                     }
                 }
@@ -103,7 +108,7 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
             Set-RunStage "正在查询$($searchLabels[$role])：$name…"
             $queryName = if ($name -eq 'サラブレッドクラブ・ラフィアン' -and $role -ne 'color') { 'ラフィアン' } else { $name }
             $word = [Uri]::EscapeDataString($queryName)
-            $comparison = if ($role -eq 'color' -and $name -cin $coatColors) { 'eq' } else { 'in' }
+            $comparison = if ($role -in @('father_name','bms_name') -or ($role -eq 'color' -and $name -cin $coatColors)) { 'eq' } else { 'in' }
             $url = $jraBase + "search.php?where=$role&where_text=$word&search_type=$comparison&output_type=$mode&output_format=csv"
             $sourceRequests++
             try { $text = Get-JraText $url -CsvName $report.CsvName }
@@ -115,6 +120,7 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
     }
 
 
+    $metadataMissing=Add-RaceMetadata $records $mode $snapshotRows
     Set-RunStage "已匹配 $($records.Count) 条记录，正在导出…"
     $target = Export-RaceRecords $records $settings.Folder ($failures.Count -gt 0) $report
     $lineageCount = @($records.Values | Where-Object { $_.Lineages.Count }).Count
@@ -126,6 +132,7 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
     )
     if ($failures.Count) { $lines += $failures.ToArray() }
     if ($mode -eq 'g' -and $searches['jockey_name'].Count) { $lines += '特别登录表尚无骑师信息，已跳过骑师条件。' }
+    if ($metadataMissing) { $lines += "$metadataMissing 场的开赛时间或场地资料未取得，相应字段留空。" }
     return [pscustomobject]@{
         Message = $lines -join [Environment]::NewLine
         CsvPath = $target

@@ -2,6 +2,7 @@
 $logPath = Join-Path $PSScriptRoot 'last-run.txt'
 $logFolder = Join-Path $PSScriptRoot 'logs'
 $taskName = 'JRA出马表-' + [Environment]::UserName
+$presetPath = Join-Path $PSScriptRoot 'query-presets.json'
 $dayNames = @('星期日','星期一','星期二','星期三','星期四','星期五','星期六')
 $searchLabels = [ordered]@{
     father_name = '父名'; jockey_name = '骑师'; horse_name = '马名'; bms_name = '母父名'
@@ -50,4 +51,25 @@ function Get-SearchSettings($settings) {
         $searches[$role] = @(Clean-Names $names)
     }
     return $searches
+}
+
+function Read-QueryPresets {
+    if (Test-Path -LiteralPath $presetPath) {
+        $data=Get-Content -LiteralPath $presetPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($preset in $data) { if ($preset.Name) { $preset } }
+    }
+}
+
+function Save-QueryPreset([string]$name, $query) {
+    $name=$name.Trim()
+    if (!$name) { throw '请输入查询方案名称。' }
+    $presets=@(Read-QueryPresets | Where-Object { $_.Name -ine $name }) + @(
+        [pscustomobject]@{ Name=$name; Searches=$query.Searches; LineageRoots=$query.LineageRoots }
+    )
+    $temp=$presetPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try {
+        ConvertTo-Json -Depth 6 -InputObject $presets | Set-Content -LiteralPath $temp -Encoding UTF8
+        if ([IO.File]::Exists($presetPath)) { [IO.File]::Replace($temp,$presetPath,[NullString]::Value) }
+        else { [IO.File]::Move($temp,$presetPath) }
+    } finally { [IO.File]::Delete($temp) }
 }

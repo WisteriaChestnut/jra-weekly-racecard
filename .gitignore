@@ -6,3 +6,4 @@
 *.tmp
 /racecard-cache.csv
 /logs/
+/query-presets.json

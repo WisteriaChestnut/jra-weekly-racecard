@@ -130,18 +130,20 @@ function Get-ListedHorseKey($row) {
     "$($row.'レース日'.Substring(2,2))|$([int]$row.'レース日'.Substring(8,2))|$($row.'競馬場')|$([int]$row.'レース番号')|$($row.'馬名')"
 }
 
-function Get-ListedHorseIndex([string]$mode, [string]$url) {
+function Get-ListedHorseIndex([string]$mode, [string]$url, [hashtable]$raceMap) {
     $page=Get-JraText $url
     $index=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $file=[regex]::Escape($reportModes[$mode].RaceLink)
     foreach ($row in [regex]::Matches($page,'(?is)<tr\b[^>]*class="(?:even_row|odd_row)"[^>]*>(.*?)</tr>')) {
         $date=[regex]::Match($row.Groups[1].Value,'^\s*<td[^>]*>\s*(\d{1,2})日')
-        $race=[regex]::Match($row.Groups[1].Value,"(?is)href=""$file\?c=(\d{2})\d{8}""[^>]*>([^<]+?)(\d{1,2})R</a>")
+        $race=[regex]::Match($row.Groups[1].Value,"(?is)href=""$file\?c=((\d{2})\d{8})""[^>]*>([^<]+?)(\d{1,2})R</a>")
         $horse=[regex]::Match($row.Groups[1].Value,'(?is)href="https://db\.netkeiba\.com/horse/([0-9a-z]{10})/"[^>]*>(.*?)</a>')
         if (!$date.Success -or !$race.Success -or !$horse.Success) { continue }
-        $venue=ConvertFrom-HtmlFragment $race.Groups[2].Value
+        $venue=ConvertFrom-HtmlFragment $race.Groups[3].Value
         $name=ConvertFrom-HtmlFragment $horse.Groups[2].Value
-        $key="$($race.Groups[1].Value)|$([int]$date.Groups[1].Value)|$venue|$([int]$race.Groups[3].Value)|$name"
+        $raceKey="$($race.Groups[2].Value)|$([int]$date.Groups[1].Value)|$venue|$([int]$race.Groups[4].Value)"
+        if ($null -ne $raceMap) { $raceMap[$raceKey] = "$($reportModes[$mode].RaceLink)?c=$($race.Groups[1].Value)" }
+        $key="$raceKey|$name"
         if (!$index.ContainsKey($key)) { $index[$key]=[Collections.Generic.HashSet[string]]::new() }
         [void]$index[$key].Add($horse.Groups[1].Value)
     }

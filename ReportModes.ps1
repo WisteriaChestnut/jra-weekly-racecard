@@ -10,6 +10,7 @@ $reportModes = [ordered]@{
         Fields='レース日 競馬場 レース番号 レース名 距離 枠番 馬番 馬名 馬齢 騎手 厩舎 父名 母名 母父名'.Split()
         BulkFields=$commonBulkFields + @{ father_name='父名'; bms_name='母父名'; jockey_name='騎手' }
         SourceRoles=@('owner_name','farm_name','color')
+        RaceLink='race_detail.php'
     }
     result = @{
         Label='结果表'; CsvName='jra_result.csv'; Cache='racecard-cache-result.csv'
@@ -32,4 +33,8 @@ function Get-SelectedMode($settings) {
         return [string]$settings.OutputMode
     }
     return 'deba'
+}
+
+function Get-EffectiveSearchRoles($searches, [string]$mode) {
+    $searchLabels.Keys | Where-Object { $searches[$_].Count -and !($mode -eq 'g' -and $_ -eq 'jockey_name') }
 }

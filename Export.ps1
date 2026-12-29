@@ -8,12 +8,9 @@
     }
 
     $folder = [IO.Directory]::CreateDirectory((Join-Path $folderPath $report.Label)).FullName
-    $dates = @($records.Values | ForEach-Object { $_.Row.'レース日' } | Sort-Object -Unique)
-    $period = if (!$dates.Count) { (Get-Date -Format 'yyyy-MM-dd') + '_无命中' }
-        elseif ($dates.Count -eq 1) { $dates[0] }
-        else { $dates[0] + '_' + $dates[-1] }
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss_fff'
     $suffix = if ($partial) { '_部分结果' } else { '' }
-    $target = Join-Path $folder "JRA_$($report.Label)_$period$suffix.csv"
+    $name = "JRA_$($report.Label)_$stamp$suffix"
     $temp = Join-Path $folder ('.' + [guid]::NewGuid() + '.tmp')
     try {
         if ($records.Count) {
@@ -24,6 +21,7 @@
                     $value = $entry.Row.$field
                     $fields[$reportColumnNames[$field]] = if ($value -ne '-') { $value } else { '' }
                 }
+                foreach ($field in $raceMetadataColumns) { $fields[$field] = $entry.Metadata.$field }
                 foreach ($role in $hitColumns.Keys) {
                     $fields[$hitColumns[$role]] = ($entry.Hits[$role] | Sort-Object) -join ' | '
                 }
@@ -37,11 +35,15 @@
             } | Export-Csv -LiteralPath $temp -NoTypeInformation -Encoding UTF8
         } else {
             $columns=@($report.Fields | ForEach-Object { $reportColumnNames[$_] })
-            ($columns + @($hitColumns.Values) + $lineageColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
+            ($columns + $raceMetadataColumns + @($hitColumns.Values) + $lineageColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
         }
         Test-RunCancellation
-        if ([IO.File]::Exists($target)) { [IO.File]::Replace($temp, $target, [NullString]::Value) }
-        else { [IO.File]::Move($temp, $target) }
+        for ($i=0; ; $i++) {
+            $sequence=if ($i) { "_$i" } else { '' }
+            $target=Join-Path $folder "$name$sequence.csv"
+            try { [IO.File]::Move($temp,$target); break }
+            catch [IO.IOException] { if (![IO.File]::Exists($target)) { throw } }
+        }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }

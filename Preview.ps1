@@ -35,6 +35,37 @@ function Add-PreviewMetric($panel, [string]$caption, [string]$value, [string]$co
     $panel.Controls.Add($tile,$column,0)
 }
 
+function Set-PreviewRows($table,$rows,$fieldList,$mode) {
+    $table.Rows.Clear()
+    foreach ($row in $rows) {
+        $values=[object[]]@(foreach ($field in $fieldList) {
+            switch ($field.Key) {
+                '场次' { "$($row.场次)R" }
+                'post' {
+                    if ($row.日本开赛时间 -and $row.北京开赛时间) {
+                        "$($row.日本开赛时间.Substring(11)) / $($row.北京开赛时间.Substring(11))"
+                    } else { '—' }
+                }
+                '头数' { if ($row.出赛头数) { $row.出赛头数 } else { $row.名单头数 } }
+                'matches' { Get-PreviewMatches $row }
+                default { [string]$row.($field.Key) }
+            }
+        })
+        $index=$table.Rows.Add($values)
+        for ($i=0; $i -lt $values.Count; $i++) { $table.Rows[$index].Cells[$i].ToolTipText=[string]$values[$i] }
+        if ($mode -eq 'result') {
+            $cell=$table.Rows[$index].Cells['名次']
+            $medal=Get-PodiumColor ([string]$cell.Value)
+            if (!$medal.IsEmpty) {
+                $cell.Style.BackColor=$medal
+                $cell.Style.SelectionBackColor=$medal
+                $cell.Style.Font=$labelFont
+            }
+        }
+    }
+    $table.ClearSelection()
+}
+
 function New-RacePreview($owner, $result) {
     $rows=@(Import-Csv -LiteralPath $result.CsvPath -Encoding UTF8)
     $label=$reportModes[$result.Mode].Label
@@ -49,7 +80,7 @@ function New-RacePreview($owner, $result) {
     $preview.ShowInTaskbar=$false
     $preview.MinimizeBox=$false
     $screen=[Windows.Forms.Screen]::FromControl($owner).WorkingArea
-    $preview.Size=[Drawing.Size]::new([Math]::Min(1100,$screen.Width-16),[Math]::Min(660,$screen.Height-16))
+    $preview.Size=[Drawing.Size]::new([Math]::Min(1430,$screen.Width-16),[Math]::Min(660,$screen.Height-16))
     $preview.MinimumSize=[Drawing.Size]::new([Math]::Min(620,$screen.Width-16),[Math]::Min(420,$screen.Height-16))
 
     $layout=[Windows.Forms.TableLayoutPanel]::new()
@@ -126,7 +157,15 @@ function New-RacePreview($owner, $result) {
     $table.DefaultCellStyle.SelectionForeColor=$ink
     $table.AlternatingRowsDefaultCellStyle.BackColor=[Drawing.ColorTranslator]::FromHtml('#c0d4a7')
     $fieldList=@(
-        @{Key='race'; Title='日期 / 赛场'; Weight=22; Min=137}
+        @{Key='比赛日期'; Title='比赛日期'; Weight=13; Min=102}
+        @{Key='赛马场'; Title='赛马场'; Weight=7; Min=62}
+        @{Key='场次'; Title='场次'; Weight=6; Min=48}
+        @{Key='比赛名称'; Title='比赛名称'; Weight=25; Min=150}
+        @{Key='post'; Title='日本 / 北京'; Weight=17; Min=102}
+        @{Key='场地类型'; Title='场地'; Weight=7; Min=55}
+        @{Key='距离米'; Title='距离 (m)'; Weight=8; Min=74}
+        @{Key='赛事等级'; Title='等级'; Weight=9; Min=62}
+        @{Key='头数'; Title='头数'; Weight=6; Min=55}
         if ($result.Mode -ne 'g') { @{Key='马号'; Title='马号'; Weight=6; Min=46} }
         @{Key='马名'; Title='马名'; Weight=24; Min=145}
         switch ($result.Mode) {
@@ -145,29 +184,10 @@ function New-RacePreview($owner, $result) {
         $column.HeaderText=$field.Title
         $column.FillWeight=$field.Weight
         $column.MinimumWidth=$field.Min
-        if ($field.Key -eq 'matches') { $column.DefaultCellStyle.WrapMode='True' }
+        if ($field.Key -in @('matches','比赛名称','赛事等级')) { $column.DefaultCellStyle.WrapMode='True' }
         [void]$table.Columns.Add($column)
     }
-    foreach ($row in $rows) {
-        $values=[object[]]@(foreach ($field in $fieldList) {
-            switch ($field.Key) {
-                'race' { "$($row.比赛日期.Substring(5).Replace('-','/')) $($row.赛马场) $($row.场次)R" }
-                'matches' { Get-PreviewMatches $row }
-                default { [string]$row.($field.Key) }
-            }
-        })
-        $rowIndex=$table.Rows.Add($values)
-        for ($i=0; $i -lt $values.Count; $i++) { $table.Rows[$rowIndex].Cells[$i].ToolTipText=[string]$values[$i] }
-        if ($result.Mode -eq 'result') {
-            $rankCell=$table.Rows[$rowIndex].Cells['名次']
-            $medal=Get-PodiumColor ([string]$rankCell.Value)
-            if (!$medal.IsEmpty) {
-                $rankCell.Style.BackColor=$medal
-                $rankCell.Style.SelectionBackColor=$medal
-                $rankCell.Style.Font=$labelFont
-            }
-        }
-    }
+    Set-PreviewRows $table $rows $fieldList $result.Mode
     if ($rows.Count) {
         $table.AutoSizeRowsMode='DisplayedCellsExceptHeaders'
         $layout.Controls.Add($table,0,2)
@@ -193,11 +213,21 @@ function New-RacePreview($owner, $result) {
     $info.AutoEllipsis=$true
     $buttons=[Windows.Forms.Panel]::new()
     $buttons.Dock='Right'
-    $buttons.Width=208
-    $saveImage=Action $buttons '导出全图' 0 5 114 30
+    $buttons.Width=366
+    $sort=Place ([Windows.Forms.CheckBox]::new()) $buttons 0 5 151 30
+    $sort.Text='按开赛时间排序'
+    $sort.Enabled=@($rows | Where-Object 日本开赛时间).Count -gt 0
+    $sort.Add_CheckedChanged({
+        $orderedRows=if ($sort.Checked) {
+            @($rows | Sort-Object { if ($_.日本开赛时间) { $_.日本开赛时间 } else { '9999-12-31 23:59' } },
+                比赛日期,赛马场,{[int]$_.场次},{[int]$_.马号},马名)
+        } else { $rows }
+        Set-PreviewRows $table @($orderedRows) $fieldList $result.Mode
+    }.GetNewClosure())
+    $saveImage=Action $buttons '导出全图' 158 5 114 30
     $saveImage.BackColor=$yellow
     $saveImage.FlatAppearance.MouseOverBackColor=$yellow
-    $close=Action $buttons '关闭' 123 5 85 30
+    $close=Action $buttons '关闭' 281 5 85 30
     $close.DialogResult='Cancel'
     $preview.CancelButton=$close
     $footer.Controls.Add($info)

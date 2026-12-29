@@ -114,7 +114,8 @@ function New-HelpDialog {
     $guide.ReadOnly=$true
     $helpText=@'
 查询条件
-每栏每行填写一个日文查询词。只要任一已填写条件命中，就会收录。留空的栏位不参与查询。
+每栏每行填写一个日文查询词。只要任一有效条件命中，就会收录。父名和母父名按完整名称匹配。
+在左栏输入名称并保存查询方案，之后可从下拉列表切换名单和牝系条件。
 
 牝系始祖
 展开左栏的「牝系始祖」，填写日文马名或 netkeiba 马匹档案链接。粘贴链接后可查看核对结果。
@@ -125,7 +126,7 @@ function New-HelpDialog {
 
 运行与结果
 「立即获取」使用当前条件，仅用于本次运行。要供下次启动或定时使用，请点击「保存设置」。关闭定时会保留任务，下次可以再启用。
-查询期间可点击「取消」。若有未确认项，已确认的记录会另存为「部分结果」。点左栏「打开运行日志」可查看每次运行的记录。
+查询期间可点击「取消」。每次 CSV 按输出时间另存。预览可按已公布的开赛时间排序，缺失时间排在最后。点左栏「打开运行日志」可查看每次运行的记录。
 '@
     $guide.Text=$helpText -replace '\r?\n',[Environment]::NewLine
     $close=Action $sheet '关闭' 412 334 124 32
@@ -161,7 +162,7 @@ $workspace=Place ([Windows.Forms.Panel]::new()) $paper 0 58 836 424
 $workspace.BackColor=$white
 $workspace.AutoScroll=$true
 $catalog=Place ([Windows.Forms.Panel]::new()) $workspace 0 0 832 510
-$left=Section $catalog '查询规则' 16 12 177 213 ([Drawing.ColorTranslator]::FromHtml('#b3bd95'))
+$left=Section $catalog '查询规则与方案' 16 12 177 310 ([Drawing.ColorTranslator]::FromHtml('#b3bd95'))
 $rule=Label $left "每行一个日文关键词`r`n同栏与跨栏均取「或」`r`n任一条件命中就收录`r`n空栏不参与" 12 43 151 77
 $rule.Font=$uiBodyFont
 $restoreDefaults=Action $left '恢复默认名单' 12 128 151 31
@@ -171,6 +172,10 @@ $openLogs.Add_Click({
     $path=[IO.Directory]::CreateDirectory($logFolder).FullName
     Start-Process -FilePath explorer.exe -ArgumentList ('"'+$path+'"')
 })
+$null=Label $left '选择或输入方案名称' 12 211 152
+$presetBox=Place ([Windows.Forms.ComboBox]::new()) $left 12 237 151 27
+$presetBox.DropDownStyle='DropDown'
+$presetSave=Action $left '保存查询方案' 12 268 151 30
 $query=Section $catalog '查询条件' 207 12 607 239 ([Drawing.ColorTranslator]::FromHtml('#8e8a25'))
 $cardTints='#b3bd95','#d77a7a','#8c9ae0','#9ab6c8','#e6915d','#c0d4a7','#a5b8c0','#8e8a25'
 $searchBoxes=@{}
@@ -219,12 +224,15 @@ function Update-Colors {
     $colorButton.Text=if ($selected.Count) { '更改毛色 ▾' } else { '选择毛色 ▾' }
     $tips.SetToolTip($colorButton,($selected -join '、'))
 }
-foreach ($color in @($coatColors+$searches['color'] | Select-Object -Unique)) {
+function Add-ColorOption([string]$color, [bool]$checked) {
     $item=[Windows.Forms.ToolStripMenuItem]::new($color)
     $item.CheckOnClick=$true
-    $item.Checked=$color -cin $searches['color']
-    $item.Add_CheckedChanged({ Update-Colors })
+    $item.Checked=$checked
+    $item.Add_CheckedChanged({ Update-Colors; Mark-Dirty })
     [void]$colorMenu.Items.Add($item)
+}
+foreach ($color in @($coatColors+$searches['color'] | Select-Object -Unique)) {
+    Add-ColorOption $color ($color -cin $searches['color'])
 }
 $colorMenu.Add_Closing({ param($sender,$eventArgs) if ($eventArgs.CloseReason -eq 'ItemClicked') { $eventArgs.Cancel=$true } })
 $colorButton.Add_Click({ $colorMenu.Show($colorButton,[Drawing.Point]::new(0,$colorButton.Height)) })
@@ -354,7 +362,6 @@ $lineageBox.Add_TextChanged({ Mark-Dirty; Update-AdvancedTitle })
 $folderBox.Add_TextChanged({ Mark-Dirty })
 $day.Add_SelectedIndexChanged({ Mark-Dirty })
 $timeBox.Add_TextChanged({ Mark-Dirty })
-foreach ($item in $colorMenu.Items) { $item.Add_CheckedChanged({ Mark-Dirty }) }
 $restoreDefaults.Add_Click({
     $defaults=Get-SearchSettings (New-DefaultSettings)
     foreach ($role in $searchBoxes.Keys) { $searchBoxes[$role].Lines=[string[]]$defaults[$role] }
@@ -364,24 +371,61 @@ $restoreDefaults.Add_Click({
     Mark-Dirty
 })
 
-function Get-WindowSettings([switch]$ForManual) {
-    if (!$ForManual -and $timeBox.Text -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw '请输入 HH:mm 格式，例如 19:00。' }
-    if (![IO.Path]::IsPathRooted($folderBox.Text.Trim())) { throw '请填写 CSV 文件夹的完整路径。' }
+function Get-WindowQuery {
     $searches=[ordered]@{}
     foreach ($role in $searchLabels.Keys) {
         $searches[$role]=if ($role -eq 'color') { ,@(Get-SelectedColors) } else { ,@(Clean-Names $searchBoxes[$role].Lines) }
     }
     $lineages=@(Clean-Names $lineageBox.Lines)
-    if (!$lineages.Count -and !(@($searches.Values | Where-Object { $_ }).Count)) { throw '请至少填写一项查询条件。' }
+    return @{ Searches=$searches; LineageRoots=$lineages }
+}
+function Get-WindowSettings([switch]$ForManual) {
+    if (!$ForManual -and $timeBox.Text -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw '请输入 HH:mm 格式，例如 19:00。' }
+    if (![IO.Path]::IsPathRooted($folderBox.Text.Trim())) { throw '请填写 CSV 文件夹的完整路径。' }
+    $query=Get-WindowQuery
+    $mode=Get-WindowMode
+    if (!$query.LineageRoots.Count -and !(@(Get-EffectiveSearchRoles $query.Searches $mode).Count)) {
+        throw '请至少填写一项当前表型支持的条件。特别登录表不支持骑师查询。'
+    }
     return [ordered]@{
-        Searches=$searches
-        LineageRoots=$lineages
+        Searches=$query.Searches
+        LineageRoots=$query.LineageRoots
         Folder=[IO.Path]::GetFullPath($folderBox.Text.Trim())
-        OutputMode=Get-WindowMode
+        OutputMode=$mode
         Day=$day.SelectedIndex
         Time=$timeBox.Text
     }
 }
+
+function Refresh-PresetList {
+    $presetBox.Items.Clear()
+    foreach ($preset in (Read-QueryPresets | Sort-Object Name)) { [void]$presetBox.Items.Add($preset.Name) }
+}
+try { Refresh-PresetList } catch { Show-Status "无法读取查询方案：$($_.Exception.Message)" }
+$presetSave.Add_Click({
+    try {
+        $name=$presetBox.Text.Trim()
+        Save-QueryPreset $name (Get-WindowQuery)
+        Refresh-PresetList
+        $presetBox.Text=$name
+        Show-Status "已保存查询方案「$name」。"
+    } catch { Show-Status $_.Exception.Message }
+})
+$presetBox.Add_SelectionChangeCommitted({
+    try {
+        $preset=Read-QueryPresets | Where-Object { $_.Name -ceq $presetBox.SelectedItem } | Select-Object -First 1
+        if (!$preset) { return }
+        $names=Get-SearchSettings $preset
+        foreach ($role in $searchBoxes.Keys) { $searchBoxes[$role].Lines=[string[]]$names[$role] }
+        foreach ($name in $names['color']) {
+            if ($name -cnotin @($colorMenu.Items | ForEach-Object Text)) { Add-ColorOption $name $true }
+        }
+        foreach ($item in $colorMenu.Items) { $item.Checked=$item.Text -cin $names['color'] }
+        $lineageBox.Lines=[string[]]@($preset.LineageRoots)
+        Update-WindowMode
+        Mark-Dirty
+    } catch { Show-Status $_.Exception.Message }
+})
 
 $psExe=Join-Path $PSHOME 'powershell.exe'
 $launcherArgs='-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$launcherPath+'"'

@@ -8,7 +8,7 @@
 }
 
 function Write-PreviewImage([string]$path, $table, $metadata, [string]$label, [int]$raceCount, [string]$period) {
-    $width=1180
+    $width=1680
     $frame=8
     $left=24
     $gridWidth=$width-2*$left
@@ -16,11 +16,16 @@ function Write-PreviewImage([string]$path, $table, $metadata, [string]$label, [i
     $headHeight=30
     $widths=[Collections.Generic.List[int]]::new()
     $weights=0.0
-    foreach ($column in $table.Columns) { $weights+=$column.FillWeight }
+    $minimumWidth=0
+    foreach ($column in $table.Columns) {
+        $weights+=$column.FillWeight
+        $minimumWidth+=$column.MinimumWidth
+    }
+    $extraWidth=[Math]::Max(0,$gridWidth-$minimumWidth)
     $used=0
     for ($i=0; $i -lt $table.Columns.Count; $i++) {
         $w=if ($i -eq $table.Columns.Count-1) { $gridWidth-$used }
-            else { [int][Math]::Floor($gridWidth*$table.Columns[$i].FillWeight/$weights) }
+            else { $table.Columns[$i].MinimumWidth+[int][Math]::Floor($extraWidth*$table.Columns[$i].FillWeight/$weights) }
         $widths.Add($w)
         $used+=$w
     }
