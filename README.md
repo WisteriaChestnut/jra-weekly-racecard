@@ -1,10 +1,12 @@
-# JRA 每周出马表
+# 日本赛马每周出马表
 
-Windows 图形工具，按查询条件整理 JRA 出马表、结果表和特别登录表。支持每周定时导出 CSV，也可以把查询结果保存为一张完整的 PNG。
+点击窗口左上角的 **JRA** 或 **NAR** 字样切换赛事来源。NAR 的界面、预览和 PNG 使用反色，赛果的金银铜标记保留原色。NAR 支持出马表和结果表，用母名栏替代毛色栏。NAR 结果写入所选 CSV 目录下的 `NAR` 子目录，查询缓存独立保存。点击「保存设置」才会更新定时任务使用的赛事来源。NAR 牝系匹配按马名与母名核对，官方赛事资料未提供的字段留空。
+
+Windows 图形工具，按查询条件整理 JRA 和 NAR 赛事资料。支持每周定时导出 CSV，也可以把查询结果保存为一张完整的 PNG。
 
 ## 安装
 
-- 下载 Windows ZIP 并解压。发布包见 [GitHub Releases](https://github.com/WisteriaChestnut/jra-weekly-racecard/releases)。
+- 下载 Windows ZIP 并解压。发布包见 [GitHub Releases](https://github.com/WisteriaChestnut/japan-weekly-racecard/releases)。
 - 解压到本机目录，双击 `启动.cmd`。升级时保留 `settings.json` 和 `query-presets.json`。窗口右上角有内置使用说明。
 - 需要 Windows PowerShell 5.1。牝系查询还需要 Windows 自带的 `curl.exe`。
 
@@ -39,8 +41,8 @@ Windows 图形工具，按查询条件整理 JRA 出马表、结果表和特别�
 | `JRA.ps1`、`Desktop.ps1` | 启动、图形界面和定时任务 |
 | `Settings.ps1`、`ReportModes.ps1` | 设置、默认名单和三种表的字段 |
 | `Bulk.ps1`、`Lineage.ps1`、`RaceMetadata.ps1` | 采集、缓存、身份核对和赛事资料 |
-| `Search.ps1`、`Export.ps1` | 筛选、去重和 CSV 导出 |
+| `Search.ps1`、`Nar.ps1`、`Export.ps1` | JRA／NAR 查询、去重和 CSV 导出 |
 | `Preview.ps1`、`PreviewImage.ps1` | 预览窗口和 PNG 导出 |
 | `RunState.ps1` | 运行进度、取消和日志 |
 
-赛事资料来自 [southzone](https://southzone.sakura.ne.jp/jra/)，血统资料来自 [netkeiba](https://db.netkeiba.com/)。第三方资料适用各自的使用条款。项目源码采用 [MITNC-1.0](LICENSE)。
+出马和赛果来自 southzone 的 [JRA](https://southzone.sakura.ne.jp/jra/) 与 [NAR](https://southzone.sakura.ne.jp/nar/) 查询，血统资料来自 [netkeiba](https://db.netkeiba.com/)。第三方资料适用各自的使用条款。项目源码采用 [MITNC-1.0](LICENSE)。

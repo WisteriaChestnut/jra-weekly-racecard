@@ -13,6 +13,7 @@
 }
 
 function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
+    if ((Get-SelectedCircuit $settings) -eq 'NAR') { return (Fetch-NarCsv $settings -RefreshRaceCache:$RefreshRaceCache) }
     $searches = Get-SearchSettings $settings
     $mode = Get-SelectedMode $settings
     $report = $reportModes[$mode]
@@ -137,6 +138,7 @@ function Fetch-Csv($settings, [switch]$RefreshRaceCache) {
         Message = $lines -join [Environment]::NewLine
         CsvPath = $target
         Mode = $mode
+        Circuit = 'JRA'
         Partial = $failures.Count -gt 0
     }
 }

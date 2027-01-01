@@ -38,8 +38,9 @@ function Write-PreviewImage([string]$path, $table, $metadata, [string]$label, [i
     $wrap=[Drawing.StringFormat]::new()
     $wrap.Trimming=[Drawing.StringTrimming]::None
     $brushes=@{}
+    $inverse=(Get-SelectedCircuit $metadata) -eq 'NAR'
     foreach ($hex in @('#000000','#ffffff','#b3bd95','#8c9ae0','#9ab6c8','#a5b8c0','#c0d4a7','#fcc20f')) {
-        $brushes[$hex]=[Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml($hex))
+        $brushes[$hex]=[Drawing.SolidBrush]::new((Convert-AppColor ([Drawing.ColorTranslator]::FromHtml($hex)) $inverse))
     }
     $podium=@{}
     foreach ($rank in '1','2','3') { $podium[$rank]=[Drawing.SolidBrush]::new((Get-PodiumColor $rank)) }
@@ -70,9 +71,9 @@ function Write-PreviewImage([string]$path, $table, $metadata, [string]$label, [i
             $paint=[Drawing.Graphics]::FromImage($image)
             try {
                 $paint.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-                $paint.Clear([Drawing.Color]::Black)
+                $paint.Clear($brushes['#000000'].Color)
                 $paint.FillRectangle($brushes['#ffffff'],$frame,65,$width-2*$frame,$height-65-$frame)
-                $paint.DrawString('JRA',$logoFont,$brushes['#ffffff'],24,12)
+                $paint.DrawString((Get-SelectedCircuit $metadata),$logoFont,$brushes['#ffffff'],24,12)
                 $paint.DrawString($label,$titleFont,$brushes['#ffffff'],137,14)
                 if ($metadata.Partial) {
                     $paint.FillRectangle($brushes['#fcc20f'],$width-132,20,108,28)
@@ -108,13 +109,15 @@ function Write-PreviewImage([string]$path, $table, $metadata, [string]$label, [i
                     for ($i=0; $i -lt $widths.Count; $i++) {
                         $value=[string]$row.Cells[$i].Value
                         $rank=$value.Trim()
+                        $textInk=$brushes['#000000']
                         if ($table.Columns[$i].Name -eq '名次' -and $podium.ContainsKey($rank)) {
                             $paint.FillRectangle($podium[$rank],$x,$y,$widths[$i],$h)
+                            $textInk=[Drawing.Brushes]::Black
                         }
                         $paint.FillRectangle($brushes['#a5b8c0'],$x,($y+$h-1),$widths[$i],1)
                         if ($i) { $paint.FillRectangle($brushes['#a5b8c0'],$x,$y,1,$h) }
                         $area=[Drawing.RectangleF]::new(($x+8),($y+5),($widths[$i]-16),($h-8))
-                        $paint.DrawString($value,$body,$brushes['#000000'],$area,$wrap)
+                        $paint.DrawString($value,$body,$textInk,$area,$wrap)
                         $x+=$widths[$i]
                     }
                     $y+=$h

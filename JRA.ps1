@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $launcherPath = $PSCommandPath
-foreach ($module in @('Settings.ps1','ReportModes.ps1','RunState.ps1','Lineage.ps1','Bulk.ps1','RaceMetadata.ps1','Export.ps1','Search.ps1')) {
+foreach ($module in @('Settings.ps1','ReportModes.ps1','RunState.ps1','Lineage.ps1','Bulk.ps1','RaceMetadata.ps1','Export.ps1','Search.ps1','Nar.ps1')) {
     . (Join-Path $PSScriptRoot $module)
 }
 
@@ -43,6 +43,7 @@ if ($Fetch) {
     exit $exitCode
 }
 
+. (Join-Path $PSScriptRoot 'Theme.ps1')
 . (Join-Path $PSScriptRoot 'PreviewImage.ps1')
 . (Join-Path $PSScriptRoot 'Preview.ps1')
 . (Join-Path $PSScriptRoot 'Desktop.ps1')

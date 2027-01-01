@@ -19,7 +19,7 @@ catch { [void][JraDpi]::SetProcessDPIAware() }
 [Windows.Forms.Application]::EnableVisualStyles()
 $settings = Read-Settings
 $form = [Windows.Forms.Form]::new()
-$form.Text = 'JRA 每周出马表'
+$form.Text = '日本赛马每周出马表'
 $form.StartPosition = 'CenterScreen'
 $form.ClientSize = [Drawing.Size]::new(852,727)
 $form.FormBorderStyle = 'Sizable'
@@ -90,7 +90,7 @@ function Section($parent,$text,$x,$y,$width,$height,$tint) {
 
 function New-HelpDialog {
     $dialog=[Windows.Forms.Form]::new()
-    $dialog.Text='JRA 每周出马表 · 使用说明'
+    $dialog.Text='日本赛马每周出马表 · 使用说明'
     $dialog.Font=$uiBodyFont
     $dialog.StartPosition='CenterParent'
     $dialog.FormBorderStyle='FixedDialog'
@@ -116,6 +116,7 @@ function New-HelpDialog {
 查询条件
 每栏每行填写一个日文查询词。只要任一有效条件命中，就会收录。父名和母父名按完整名称匹配。
 在左栏输入名称并保存查询方案，之后可从下拉列表切换名单和牝系条件。
+点击左上角 JRA／NAR 字样切换中央赛马与地方赛马。NAR 提供出马表、结果表和母名查询。
 
 牝系始祖
 展开左栏的「牝系始祖」，填写日文马名或 netkeiba 马匹档案链接。粘贴链接后可查看核对结果。
@@ -140,10 +141,16 @@ $paper=Place ([Windows.Forms.Panel]::new()) $form 8 8 836 606
 $paper.BackColor=$white
 $banner=Place ([Windows.Forms.Panel]::new()) $paper 0 0 836 58
 $banner.BackColor=$ink
-$brand=Label $banner 'JRA' 16 4 102 50
+$script:circuit=Get-SelectedCircuit $settings
+$brand=Action $banner $script:circuit 12 4 110 50
 $brand.Font=[Drawing.Font]::new('Arial Black',27)
 $brand.ForeColor=$white
-$brand.TextAlign='MiddleLeft'
+$brand.BackColor=$ink
+$brand.FlatAppearance.BorderSize=0
+$brand.FlatAppearance.MouseOverBackColor=$purple
+$brand.Cursor=[Windows.Forms.Cursors]::Hand
+$brand.AccessibleName='切换 JRA 和 NAR'
+$tips.SetToolTip($brand,'点击切换 JRA 中央赛马／NAR 地方赛马。')
 $product=Label $banner '每周出马表' 124 7 475 44
 $product.Font=[Drawing.Font]::new('Microsoft YaHei UI',19,[Drawing.FontStyle]::Bold)
 $product.ForeColor=$white
@@ -155,7 +162,10 @@ $help.BackColor=$yellow
 $help.FlatAppearance.MouseOverBackColor=$yellow
 $help.Add_Click({
     $dialog=New-HelpDialog
-    try { [void]$dialog.ShowDialog($form) } finally { $dialog.Dispose() }
+    try {
+        if ($script:circuit -eq 'NAR') { Set-WindowPalette @(Get-WindowPalette $dialog) $true }
+        [void]$dialog.ShowDialog($form)
+    } finally { $dialog.Dispose() }
 })
 
 $workspace=Place ([Windows.Forms.Panel]::new()) $paper 0 58 836 424
@@ -183,7 +193,7 @@ $fieldTitles=@{}
 $searches=Get-SearchSettings $settings
 $colorMenu=[Windows.Forms.ContextMenuStrip]::new()
 $i=0
-foreach ($role in $searchLabels.Keys) {
+foreach ($role in ($searchLabels.Keys | Where-Object { $_ -ne 'mother_name' })) {
     $x=10+148*($i%4)
     $y=40+96*[Math]::Floor($i/4)
     $card=Place ([Windows.Forms.Panel]::new()) $query $x $y 141 88
@@ -197,6 +207,16 @@ foreach ($role in $searchLabels.Keys) {
     $divider.BackColor=$ink
     if ($role -eq 'color') {
         $colorButton=Action $card '选择毛色 ▾' 7 40 125
+        $fieldTitles['mother_name']=Label $card '' 0 0 139 23
+        $fieldTitles['mother_name'].Font=$labelFont
+        $fieldTitles['mother_name'].BackColor=$white
+        $fieldTitles['mother_name'].Padding=[Windows.Forms.Padding]::new(6,3,0,0)
+        $motherBox=InputBox $card 7 31 125 48 $true
+        $motherBox.WordWrap=$false
+        $motherBox.Lines=[string[]]$searches['mother_name']
+        $searchBoxes['mother_name']=$motherBox
+        $tips.SetToolTip($motherBox,'NAR 母名，每行填写一个日文查询词。')
+        $motherBox.Add_TextChanged({ Update-MotherTitle })
     } else {
         $box=InputBox $card 7 31 125 48 $true
         $box.WordWrap=$false
@@ -292,6 +312,24 @@ $scheduleSwitch=Place ([Windows.Forms.CheckBox]::new()) $output 12 107 134 27
 $scheduleSwitch.Text='启用每周定时'
 $day=Place ([Windows.Forms.ComboBox]::new()) $output 158 107 108 27
 $day.DropDownStyle='DropDownList'
+$day.DrawMode='OwnerDrawFixed'
+$day.Add_DrawItem({
+    param($sender,$item)
+    if ($item.Index -lt 0) { return }
+    $selected=($item.State -band [Windows.Forms.DrawItemState]::Selected) -ne 0
+    if ($selected -and ($item.State -band [Windows.Forms.DrawItemState]::ComboBoxEdit) -eq 0) {
+        $back=[System.Drawing.SystemColors]::Highlight
+        $fore=[System.Drawing.SystemColors]::HighlightText
+    } else {
+        $back=$sender.BackColor
+        $fore=$sender.ForeColor
+    }
+    $brush=[Drawing.SolidBrush]::new($back)
+    try { $item.Graphics.FillRectangle($brush,$item.Bounds) } finally { $brush.Dispose() }
+    $flags=[Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPrefix'
+    [Windows.Forms.TextRenderer]::DrawText($item.Graphics,[string]$sender.Items[$item.Index],$item.Font,$item.Bounds,$fore,$flags)
+    $item.DrawFocusRectangle()
+})
 $day.Items.AddRange([object[]]$dayNames)
 $day.SelectedIndex=$settings.Day
 $timeBox=InputBox $output 276 108 64 26
@@ -337,14 +375,30 @@ function Show-Status([string]$message) {
     $tips.SetToolTip($status,$message)
 }
 function Mark-Dirty { $dirty.Text='● 未保存' }
+function Update-MotherTitle {
+    $fieldTitles['mother_name'].Text="母名 · $(@(Clean-Names $motherBox.Lines).Count)"
+}
 function Get-WindowMode {
     foreach ($mode in $reportModes.Keys) { if ($modeButtons[$mode].Checked) { return $mode } }
 }
 function Update-WindowMode {
+    $nar=$script:circuit -eq 'NAR'
+    $brand.Text=$script:circuit
+    $form.Text="日本赛马每周出马表 · $($script:circuit)"
+    $product.Text=if ($nar) { '地方赛马' } else { '每周出马表' }
+    $modeButtons['g'].Enabled=!$nar
+    $modeButtons['g'].Visible=!$nar
+    if ($nar -and $modeButtons['g'].Checked) { $modeButtons['deba'].Checked=$true }
+    $colorButton.Visible=!$nar
+    $fieldTitles['color'].Visible=!$nar
+    $motherBox.Visible=$nar
+    $fieldTitles['mother_name'].Visible=$nar
+    Update-MotherTitle
     foreach ($button in $modeButtons.Values) {
         $fill=if ($button.Checked) { $yellow } else { $white }
-        $button.BackColor=$fill
-        $button.FlatAppearance.MouseOverBackColor=$fill
+        $button.BackColor=Convert-AppColor $fill $nar
+        $button.FlatAppearance.MouseOverBackColor=$button.BackColor
+        $button.FlatAppearance.CheckedBackColor=Convert-AppColor $yellow $nar
     }
     $mode=Get-WindowMode
     if (!$mode) { return }
@@ -353,9 +407,18 @@ function Update-WindowMode {
     $fieldTitles['jockey_name'].Text=if ($mode -eq 'g') { '骑师 · 尚未公布' }
         else { "骑师 · $(@(Clean-Names $searchBoxes['jockey_name'].Lines).Count)" }
 }
+$windowPalette=@(Get-WindowPalette $form)
+$brand.Add_Click({
+    $script:circuit=if ($script:circuit -eq 'NAR') { 'JRA' } else { 'NAR' }
+    Set-WindowPalette $windowPalette ($script:circuit -eq 'NAR')
+    Update-WindowMode
+    Mark-Dirty
+    Show-Status "已切换到 $script:circuit。"
+})
 foreach ($option in $modeButtons.Values) {
     $option.Add_CheckedChanged({ param($sender,$eventArgs) if ($sender.Checked) { Mark-Dirty; Update-WindowMode } })
 }
+if ($script:circuit -eq 'NAR') { Set-WindowPalette $windowPalette $true }
 Update-WindowMode
 foreach ($box in $searchBoxes.Values) { $box.Add_TextChanged({ Mark-Dirty }) }
 $lineageBox.Add_TextChanged({ Mark-Dirty; Update-AdvancedTitle })
@@ -384,14 +447,16 @@ function Get-WindowSettings([switch]$ForManual) {
     if (![IO.Path]::IsPathRooted($folderBox.Text.Trim())) { throw '请填写 CSV 文件夹的完整路径。' }
     $query=Get-WindowQuery
     $mode=Get-WindowMode
-    if (!$query.LineageRoots.Count -and !(@(Get-EffectiveSearchRoles $query.Searches $mode).Count)) {
-        throw '请至少填写一项当前表型支持的条件。特别登录表不支持骑师查询。'
+    if (!$query.LineageRoots.Count -and !(@(Get-EffectiveSearchRoles $query.Searches $mode $script:circuit).Count)) {
+        $hint=if ($script:circuit -eq 'NAR') { 'NAR 不提供毛色查询。' } elseif ($mode -eq 'g') { '特别登录表不支持骑师查询。' } else { '' }
+        throw "请至少填写一项当前表型支持的条件。$hint"
     }
     return [ordered]@{
         Searches=$query.Searches
         LineageRoots=$query.LineageRoots
         Folder=[IO.Path]::GetFullPath($folderBox.Text.Trim())
         OutputMode=$mode
+        Circuit=$script:circuit
         Day=$day.SelectedIndex
         Time=$timeBox.Text
     }
@@ -519,7 +584,7 @@ $browse.Add_Click({
 $open.Add_Click({
     try {
         $mode=Get-WindowMode
-        $path=Join-Path $folderBox.Text.Trim() $reportModes[$mode].Label
+        $path=Get-ReportFolder $folderBox.Text.Trim() $reportModes[$mode].Label $script:circuit
         $folder=[IO.Directory]::CreateDirectory($path).FullName
         Start-Process -FilePath explorer.exe -ArgumentList ('"'+$folder+'"')
     } catch { Show-Status $_.Exception.Message }

@@ -7,10 +7,12 @@
         $ordered.Add($sortKey, $entry)
     }
 
-    $folder = [IO.Directory]::CreateDirectory((Join-Path $folderPath $report.Label)).FullName
+    $circuit=if ($report.Prefix) { $report.Prefix } else { 'JRA' }
+    $folder = [IO.Directory]::CreateDirectory((Get-ReportFolder $folderPath $report.Label $circuit)).FullName
+    $roles=@($hitColumns.Keys | Where-Object { if ($circuit -eq 'NAR') { $_ -ne 'color' } else { $_ -ne 'mother_name' } })
     $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss_fff'
     $suffix = if ($partial) { '_部分结果' } else { '' }
-    $name = "JRA_$($report.Label)_$stamp$suffix"
+    $name = "${circuit}_$($report.Label)_$stamp$suffix"
     $temp = Join-Path $folder ('.' + [guid]::NewGuid() + '.tmp')
     try {
         if ($records.Count) {
@@ -22,7 +24,7 @@
                     $fields[$reportColumnNames[$field]] = if ($value -ne '-') { $value } else { '' }
                 }
                 foreach ($field in $raceMetadataColumns) { $fields[$field] = $entry.Metadata.$field }
-                foreach ($role in $hitColumns.Keys) {
+                foreach ($role in $roles) {
                     $fields[$hitColumns[$role]] = ($entry.Hits[$role] | Sort-Object) -join ' | '
                 }
                 $lineage = @($entry.Lineages | Sort-Object Root, Depth, Chain -Unique)
@@ -35,7 +37,7 @@
             } | Export-Csv -LiteralPath $temp -NoTypeInformation -Encoding UTF8
         } else {
             $columns=@($report.Fields | ForEach-Object { $reportColumnNames[$_] })
-            ($columns + $raceMetadataColumns + @($hitColumns.Values) + $lineageColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
+            ($columns + $raceMetadataColumns + @($roles | ForEach-Object { $hitColumns[$_] }) + $lineageColumns + '来源查询链接') -join ',' | Set-Content -LiteralPath $temp -Encoding UTF8
         }
         Test-RunCancellation
         for ($i=0; ; $i++) {

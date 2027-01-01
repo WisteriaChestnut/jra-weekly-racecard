@@ -1,7 +1,7 @@
 ﻿function Get-PreviewMatches($row) {
     $captions=@{
         命中父='父'; 命中母父='母父'; 命中马主='马主'; 命中生产者='生产者'
-        命中骑师='骑师'; 命中马名='马名'; 命中练马师='练马师'; 命中毛色='毛色'; 命中牝系始祖='牝系'
+        命中骑师='骑师'; 命中马名='马名'; 命中练马师='练马师'; 命中毛色='毛色'; 命中牝系始祖='牝系'; 命中母名='母名'
     }
     $matchesForRow=foreach ($name in @($hitColumns.Values)+@('命中牝系始祖')) {
         if ($row.$name) { "$($captions[$name]) $($row.$name)" }
@@ -59,6 +59,8 @@ function Set-PreviewRows($table,$rows,$fieldList,$mode) {
             if (!$medal.IsEmpty) {
                 $cell.Style.BackColor=$medal
                 $cell.Style.SelectionBackColor=$medal
+                $cell.Style.ForeColor=[Drawing.Color]::Black
+                $cell.Style.SelectionForeColor=[Drawing.Color]::Black
                 $cell.Style.Font=$labelFont
             }
         }
@@ -69,8 +71,9 @@ function Set-PreviewRows($table,$rows,$fieldList,$mode) {
 function New-RacePreview($owner, $result) {
     $rows=@(Import-Csv -LiteralPath $result.CsvPath -Encoding UTF8)
     $label=$reportModes[$result.Mode].Label
+    $circuit=Get-SelectedCircuit $result
     $preview=[Windows.Forms.Form]::new()
-    $preview.Text="JRA 每周出马表 · ${label}预览"
+    $preview.Text="$circuit · ${label}预览"
     $preview.Font=$uiBodyFont
     $preview.AutoScaleDimensions=[Drawing.SizeF]::new(96,96)
     $preview.AutoScaleMode='Dpi'
@@ -99,7 +102,7 @@ function New-RacePreview($owner, $result) {
     $mast.Dock='Fill'
     $mast.BackColor=$ink
     $mast.Margin=[Windows.Forms.Padding]::new(0)
-    $logo=Label $mast 'JRA' 16 4 94 47
+    $logo=Label $mast $circuit 16 4 94 47
     $logo.Font=[Drawing.Font]::new('Arial Black',24)
     $logo.ForeColor=$white
     $logo.TextAlign='MiddleLeft'
@@ -250,6 +253,22 @@ function New-RacePreview($owner, $result) {
         } catch { $info.Text="导出全图失败：$($_.Exception.Message)" }
         finally { $dialog.Dispose() }
     }.GetNewClosure())
+    if ($circuit -eq 'NAR') {
+        Set-WindowPalette @(Get-WindowPalette $preview) $true
+        if ($rows.Count) {
+            $table.BackgroundColor=$ink
+            $table.GridColor=Convert-AppColor $table.GridColor $true
+            $table.ColumnHeadersDefaultCellStyle.BackColor=$white
+            $table.ColumnHeadersDefaultCellStyle.ForeColor=$ink
+            $table.ColumnHeadersDefaultCellStyle.SelectionBackColor=$white
+            $table.ColumnHeadersDefaultCellStyle.SelectionForeColor=$ink
+            $table.DefaultCellStyle.BackColor=$ink
+            $table.DefaultCellStyle.ForeColor=$white
+            $table.DefaultCellStyle.SelectionBackColor=Convert-AppColor $yellow $true
+            $table.DefaultCellStyle.SelectionForeColor=$white
+            $table.AlternatingRowsDefaultCellStyle.BackColor=Convert-AppColor $table.AlternatingRowsDefaultCellStyle.BackColor $true
+        }
+    }
     if ($rows.Count) { $preview.Add_Shown({ $table.ClearSelection() }.GetNewClosure()) }
     return $preview
 }
